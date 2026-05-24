@@ -403,52 +403,90 @@ const AdminDashboard = () => {
             return Math.abs(ageDt.getUTCFullYear() - 1970);
         };
 
+        // Format date to DD-MM-YYYY
+        const formatDate = (dateString) => {
+            if (!dateString) return '';
+            const d = new Date(dateString);
+            if (isNaN(d.getTime())) {
+                // If it's already in DD-MM-YYYY or similar, return as-is
+                if (/^\d{2}-\d{2}-\d{4}$/.test(dateString)) return dateString;
+                return dateString;
+            }
+            const day = String(d.getDate()).padStart(2, '0');
+            const month = String(d.getMonth() + 1).padStart(2, '0');
+            const year = d.getFullYear();
+            return `${day}-${month}-${year}`;
+        };
+
+        // Format number in Indian notation (e.g. 500000 → 5,00,000)
+        const formatIndian = (val) => {
+            if (!val && val !== 0) return '';
+            const num = typeof val === 'number' ? val : parseInt(String(val).replace(/[^0-9]/g, ''));
+            if (isNaN(num)) return String(val);
+            return num.toLocaleString('en-IN');
+        };
+
         const rows = [];
         let siNo = 1;
         
-        // Ensure values are properly quoted
+        // Ensure values are properly quoted for CSV
         const q = (val) => {
-            if (val === null || val === undefined) return '""';
+            if (val === null || val === undefined || val === '') return '""';
             const str = String(val).replace(/"/g, '""');
             return `"${str}"`;
         };
 
-        // Find employee age/dob from faculty list if missing in submission?
-        // Let's assume s has dob if it exists. If not, it stays blank.
+        // Row 1: Employee — Sum Insured and DOB are EMPTY on this row
         const empRow = [
             siNo++,
             q(s.empId),
             q(s.userName),
-            '""', 
-            '""', 
-            q(s.gender ? s.gender.charAt(0).toUpperCase() : ''), 
-            q(s.coverageId),
-            q(s.age || ''), // Age for employee
-            q(s.dob || ''), // DOB for employee
-            q(s.designation || 'FACULTY'),
-            q(s.doj)
+            '""',                                                       // Dependent Name — empty
+            '""',                                                       // Relationship — empty
+            q(s.gender ? s.gender.charAt(0).toUpperCase() : ''),        // Gender
+            '""',                                                       // Sum Insured — empty on employee row
+            q(calculateAge(s.dob) || s.age || ''),                      // Age
+            '""',                                                       // Date Of Birth — empty on employee row
+            q(s.designation || 'FACULTY'),                              // Designation
+            q(formatDate(s.doj))                                        // Date of Joining (DD-MM-YYYY)
         ];
         rows.push(empRow.join(','));
 
+        // Dependent rows — Sum Insured appears ONLY on the first dependent row
         if (s.dependents && s.dependents.length > 0) {
+            let sumInsuredPlaced = false;
+
             s.dependents.forEach(d => {
-                const rel = d.type ? d.type.toUpperCase() : '';
-                // Check if dependent has specific gender field, else assume from type or blank
-                // For demonstration, leaving it blank if not explicit
-                const depGender = d.gender ? d.gender.charAt(0).toUpperCase() : (rel === 'SPOUSE' || rel === 'DAUGHTER' || rel === 'MOTHER' ? 'F' : 'M'); 
+                // Use 'relation' field for specific label (SPOUSE, DAUGHTER, SON, FATHER, MOTHER)
+                // Fall back to 'type' field (spouse, child, parent) uppercased
+                const rel = d.relation
+                    ? d.relation.toUpperCase()
+                    : (d.type ? d.type.toUpperCase() : '');
+
+                // Infer gender from relationship if not explicitly set
+                const femaleRelations = ['SPOUSE', 'WIFE', 'DAUGHTER', 'MOTHER'];
+                const depGender = d.gender
+                    ? d.gender.charAt(0).toUpperCase()
+                    : (femaleRelations.includes(rel) ? 'F' : 'M');
+
+                // Sum Insured (coverage amount) goes only on the first dependent row
+                const sumInsuredValue = !sumInsuredPlaced
+                    ? q(formatIndian(s.premium || s.basePremium || s.coverageId))
+                    : '""';
+                sumInsuredPlaced = true;
 
                 const depRow = [
                     siNo++,
-                    '""',
-                    '""',
-                    q(d.name),
-                    q(rel),
-                    q(depGender),
-                    '""', 
-                    q(calculateAge(d.dob)),
-                    q(d.dob),
-                    '""',
-                    '""'
+                    '""',                           // Employee No. — empty
+                    '""',                           // Employee Name — empty
+                    q(d.name),                      // Dependent Name
+                    q(rel),                         // Relationship (SPOUSE, DAUGHTER, etc.)
+                    q(depGender),                   // Gender
+                    sumInsuredValue,                 // Sum Insured (only first dependent)
+                    q(calculateAge(d.dob)),         // Age
+                    q(formatDate(d.dob)),           // Date Of Birth (DD-MM-YYYY)
+                    '""',                           // Designation — empty
+                    '""'                            // Date of Joining — empty
                 ];
                 rows.push(depRow.join(','));
             });
